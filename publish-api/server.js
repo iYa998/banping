@@ -28,6 +28,9 @@ export function createServer(overrides = {}) {
   for (const item of migrated.failed) {
     console.error("[publish-api] 老快照升级失败，保持原样:", item.classId, item.errors.join("; "));
   }
+  if (migrated.normalized?.length) {
+    console.log(`[publish-api] 科目 id 归一化了 ${migrated.normalized.length} 份看板快照（class-meeting → class，revision +1）`);
+  }
   if (migrated.upgraded.length) {
     const from = [...new Set(migrated.upgraded.map((item) => `v${item.from}`))].join(" / ");
     console.log(`[publish-api] ${from} → v3 升级了 ${migrated.upgraded.length} 份看板快照（revision +1）`);

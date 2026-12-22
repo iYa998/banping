@@ -106,7 +106,7 @@ export function sampleState(className, todayIso) {
     { id: "chemistry", name: "化学", color: "#4fae7a" },
     { id: "history", name: "历史", color: "#b07a4a" },
     { id: "pe", name: "体育", color: "#4aa3a3" },
-    { id: "class-meeting", name: "班会", color: "#c9a227" },
+    { id: "class", name: "班会", color: "#e3b23c" },
   ];
   const periods = [
     { index: 1, start: "08:00", end: "08:45" },
@@ -118,7 +118,7 @@ export function sampleState(className, todayIso) {
     { index: 7, start: "15:55", end: "16:40" },
     { index: 8, start: "16:50", end: "17:35" },
   ];
-  const week = ["math", "english", "chinese", "physics", "chemistry", "pe", "class-meeting", ""];
+  const week = ["math", "english", "chinese", "physics", "chemistry", "pe", "class", ""];
   const schedule = {};
   for (let d = 1; d <= 5; d += 1) {
     schedule[String(d)] = week.map((id, i) => (i === 7 ? "" : id));

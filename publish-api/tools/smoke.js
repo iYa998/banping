@@ -4,7 +4,8 @@
 import { createServer } from "../server.js";
 import { createClaimKey, verifyClaimKey } from "../claim.js";
 import { openStore } from "../store.js";
-import { upgradeState, upgradeV1ToV2, upgradeV2ToV3, upgradeStoredStates } from "../migrate.js";
+import { upgradeState, upgradeV1ToV2, upgradeV2ToV3, upgradeStoredStates, normalizeSubjectIds } from "../migrate.js";
+import { sampleState } from "../presets.js";
 import { loadSchema, validateBoardState } from "../validate.js";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -979,6 +980,27 @@ const V1 = {
         { classId: "cls_b", revision: 3, state: { ...v2 }, updatedAt: 2, updatedBy: "teacher" },
         { classId: "cls_c", revision: 5, state: v3, updatedAt: 3, updatedBy: "teacher" },
         { classId: "cls_d", revision: 1, state: null, updatedAt: 4, updatedBy: "teacher" },
+        {
+          classId: "cls_e",
+          revision: 9,
+          updatedAt: 5,
+          updatedBy: "teacher",
+          state: makeState({
+            subjects: [
+              { id: "chinese", name: "语文", color: "#e8624a" },
+              { id: "class-meeting", name: "班会", color: "#c9a227" },
+              { id: "class", name: "班会", color: "#e3b23c" },
+            ],
+            schedule: { 1: ["chinese", "class-meeting", ""], 5: ["class", "", ""] },
+            overrides: [{ date: "2026-11-06", periods: ["class-meeting", "", ""] }],
+            today: {
+              date: "2026-11-03",
+              homework: [{ subject: "class-meeting", items: ["带回执"] }],
+              todo: [],
+              notice: { text: "通知", sign: "班主任" },
+            },
+          }),
+        },
       ],
       put: (row) => pushed.push(row),
     },
@@ -997,8 +1019,29 @@ const V1 = {
     [upgradedA?.revision, upgradedB?.revision],
   );
   check(
-    "写回库里的都是 v3 且过契约，updatedBy 标成 migrate-v3",
-    pushed.every((row) => row.state.version === 3 && validateBoardState(row.state).ok && row.updatedBy === "migrate-v3"),
+    "写回库里的都是 v3 且过契约，updatedBy 标迁移来源",
+    pushed.every((row) => row.state.version === 3 && validateBoardState(row.state).ok &&
+      (row.updatedBy === "migrate-v3" || row.updatedBy === "migrate-subject-ids")),
+  );
+  const normalizedE = pushed.find((row) => row.classId === "cls_e");
+  check(
+    "存量重复班会归一化：只剩一个 class，课表/调休/作业引用一并改，revision +1",
+    report.normalized.length === 1 && normalizedE?.revision === 10 &&
+      normalizedE.state.subjects.filter((item) => item.name === "班会").length === 1 &&
+      normalizedE.state.subjects[1].id === "class" && normalizedE.state.subjects[1].color === "#e3b23c" &&
+      normalizedE.state.schedule["1"][1] === "class" &&
+      normalizedE.state.overrides[0].periods[0] === "class" &&
+      normalizedE.state.today.homework[0].subject === "class",
+    normalizedE?.state.subjects,
+  );
+  check(
+    "归一化幂等：已经干净的快照返回 null",
+    normalizeSubjectIds(normalizedE.state) === null && normalizeSubjectIds(makeState()) === null,
+  );
+  check(
+    "新建班预置的班会 id 与预设科目池一致（class，不再是 class-meeting）",
+    sampleState("测试班", "2026-11-03").subjects.some((item) => item.id === "class" && item.name === "班会") &&
+      !JSON.stringify(sampleState("测试班", "2026-11-03")).includes("class-meeting"),
   );
 
   // 幂等：把刚升级完的结果再喂一遍，应该全部跳过、一条都不写
@@ -1009,7 +1052,7 @@ const V1 = {
   );
   check(
     "二次启动不重复升级（全部跳过、不写库）",
-    again.upgraded.length === 0 && again.skipped.length === 2 && secondPushed.length === 0,
+    again.upgraded.length === 0 && again.normalized.length === 0 && again.skipped.length === 3 && secondPushed.length === 0,
     { upgraded: again.upgraded.length, skipped: again.skipped.length, written: secondPushed.length },
   );
 

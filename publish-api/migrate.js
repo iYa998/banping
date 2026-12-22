@@ -258,29 +258,113 @@ export function upgradeState(state, opts = {}) {
   return Number(next?.version) === 3 ? next : null;
 }
 
+
+/**
+ * 科目 id 归一化：建班预置曾把「班会」写成 class-meeting，预设科目池里是 class，
+ * 老师端科目表按 id 认人，于是班会 chip 显示没点亮、还被当成自定义科目，
+ * 再点一次就出现两个班会。启动时把存量快照里的旧 id 统一改成 class：
+ * 科目表去重（两个都有时留预设那个），课表 / 调休 / 作业里的引用一并改。
+ * 没变化返回 null，调用方据此不写库（幂等）。
+ */
+const SUBJECT_ID_ALIASES = new Map([["class-meeting", "class"]]);
+
+export function normalizeSubjectIds(state) {
+  if (!state || typeof state !== "object") return null;
+  const remap = (id) => SUBJECT_ID_ALIASES.get(id) ?? id;
+  let changed = false;
+
+  const subjects = [];
+  const seenAt = new Map();
+  for (const raw of Array.isArray(state.subjects) ? state.subjects : []) {
+    const id = remap(raw?.id);
+    if (id !== raw?.id) changed = true;
+    if (seenAt.has(id)) {
+      changed = true;
+      // 重复时留预设 id 那个条目（颜色与科目池一致），位置保持第一次出现处
+      if (raw?.id === id) subjects[seenAt.get(id)] = { ...raw, id };
+      continue;
+    }
+    seenAt.set(id, subjects.length);
+    subjects.push(id === raw?.id ? raw : { ...raw, id });
+  }
+
+  const remapDay = (day) => (Array.isArray(day) ? day : []).map((id) => {
+    const next = remap(id);
+    if (next !== id) changed = true;
+    return next;
+  });
+  const schedule = {};
+  for (const [day, plan] of Object.entries(state.schedule ?? {})) schedule[day] = remapDay(plan);
+  const overrides = (Array.isArray(state.overrides) ? state.overrides : []).map((item) =>
+    item && Array.isArray(item.periods) ? { ...item, periods: remapDay(item.periods) } : item);
+  const homework = (Array.isArray(state.today?.homework) ? state.today.homework : []).map((entry) => {
+    const subject = remap(entry?.subject);
+    if (subject === entry?.subject) return entry;
+    changed = true;
+    return { ...entry, subject };
+  });
+
+  if (!changed) return null;
+  return {
+    ...state,
+    subjects,
+    schedule,
+    overrides,
+    today: { ...(state.today ?? {}), homework },
+  };
+}
+
 /**
  * 启动时把所有老快照升到当前版本（v3）：v1 走 1→2→3，v2 走 2→3，已经是 v3 的直接跳过，所以幂等。
  * 升级算一次内容变更，revision + 1，这样已经连着的大屏会收到推送、重新拉一遍。
  * 返回一份给人看的报告，调用方打日志。
  */
 export function upgradeStoredStates(store, now = Date.now()) {
-  const report = { scanned: 0, upgraded: [], skipped: [], failed: [] };
+  const report = { scanned: 0, upgraded: [], normalized: [], skipped: [], failed: [] };
   for (const row of store.snapshots.all()) {
     report.scanned += 1;
     const from = Number(row.state?.version) || 0;
-    if (!row.state || from === 3) {
+    if (!row.state) {
       report.skipped.push(row.classId);
+      continue;
+    }
+    if (from === 3) {
+      // v3 不用升版，但科目 id 归一化（class-meeting → class）要处理存量
+      const normalized = normalizeSubjectIds(row.state);
+      if (!normalized) {
+        report.skipped.push(row.classId);
+        continue;
+      }
+      const next = {
+        ...normalized,
+        revision: (Number(row.revision) || 0) + 1,
+        updatedAt: new Date(now).toISOString(),
+      };
+      const { ok, errors } = validateBoardState(next);
+      if (!ok) {
+        report.failed.push({ classId: row.classId, errors: errors.slice(0, 3).map((item) => `${item.path}: ${item.message}`) });
+        continue;
+      }
+      store.snapshots.put({
+        classId: row.classId,
+        revision: next.revision,
+        state: next,
+        updatedAt: now,
+        updatedBy: "migrate-subject-ids",
+      });
+      report.normalized.push({ classId: row.classId, revision: next.revision });
       continue;
     }
     if (from !== 1 && from !== 2) {
       report.failed.push({ classId: row.classId, errors: [`不认识的快照版本 v${from}，保持原样`] });
       continue;
     }
-    const next = upgradeState(row.state, {
+    const upgraded = upgradeState(row.state, {
       today: dateKey(new Date(now)),
       revision: (Number(row.revision) || 0) + 1,
       updatedAt: new Date(now).toISOString(),
     });
+    const next = upgraded ? (normalizeSubjectIds(upgraded) ?? upgraded) : upgraded;
     const { ok, errors } = next ? validateBoardState(next) : { ok: false, errors: [{ path: "$", message: "升级结果不是 v3" }] };
     if (!ok) {
       report.failed.push({ classId: row.classId, errors: errors.slice(0, 3).map((item) => `${item.path}: ${item.message}`) });
