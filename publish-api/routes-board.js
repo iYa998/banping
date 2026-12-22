@@ -116,10 +116,10 @@ export function boardRoutes({ config, schema, megaphones }) {
         const klass = store.classes.byId(classId);
         const state =
           snapshot?.state && klass?.name ? { ...snapshot.state, class: { name: klass.name } } : snapshot?.state ?? null;
-        // 大喇叭是临时插播：只在有效期内的那 5 秒里挂到返回体上，
+        // 大喇叭是临时插播：只在下发窗口内挂到返回体上，
         // 不进快照、不进 revision，老师端的乐观锁完全看不到它。
         const flash = megaphones?.active(classId) ?? null;
-        const payload = state && flash ? { ...state, flash: { text: flash.text, until: new Date(flash.until).toISOString() } } : state;
+        const payload = state && flash ? { ...state, flash: { id: flash.id, text: flash.text, until: new Date(flash.until).toISOString(), displayMs: flash.displayMs } } : state;
         return sendJson(res, 200, {
           revision: snapshot?.revision ?? 0,
           state: payload,
@@ -132,7 +132,7 @@ export function boardRoutes({ config, schema, megaphones }) {
       method: "POST",
       path: "/api/v1/board/megaphone",
       auth: "user",
-      // 班主任和任课老师都能喊；只有"现在"有效，5 秒后自己消失
+      // 班主任和任课老师都能喊；大屏收到后盖屏 30 秒，自己消失
       handler: async ({ body, user, store, events, sendJson, res }) => {
         const klass = store.classes.byId(user.class_id);
         assert(
@@ -152,8 +152,10 @@ export function boardRoutes({ config, schema, megaphones }) {
         });
         return sendJson(res, 201, {
           ok: true,
+          id: result.id,
           text: result.text,
           until: new Date(result.until).toISOString(),
+          displayMs: result.displayMs,
           pushed,
         });
       },

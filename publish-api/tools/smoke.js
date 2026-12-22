@@ -772,14 +772,16 @@ try {
     serviceDefault.body.boardVersion,
   );
 
-  // 18d. 大喇叭：一句话盖屏 5 秒，走 state 里的一次性 flash，不占 revision
+  // 18d. 大喇叭：一句话盖屏 30 秒（大屏收到后计时），走 state 里的一次性 flash，不占 revision
   const beforeHorn = await call(base, "GET", "/api/v1/board/state", { token: ownerToken });
   const horn = await call(base, "POST", "/api/v1/board/megaphone", { token: ownerToken, body: { text: "  请  安静  " } });
   check("老师能发大喇叭", horn.status === 201 && horn.body.text === "请 安静", horn.body);
   check("喇叭带一个未来的过期时间", typeof horn.body.until === "string" && Date.parse(horn.body.until) > Date.now(), horn.body.until);
+  check("喇叭带 id 且显示时长 30 秒（大屏收到后计时）", Boolean(horn.body.id) && horn.body.displayMs === 30000, horn.body);
 
   const hornState = await call(base, "GET", "/api/v1/board/state", { token: ownerToken });
   check("大屏拉状态能拿到喇叭", hornState.body.state.flash && hornState.body.state.flash.text === "请 安静", hornState.body.state.flash);
+  check("flash 带同一 id 与 30 秒显示时长", hornState.body.state.flash.id === horn.body.id && hornState.body.state.flash.displayMs === 30000, hornState.body.state.flash);
   check("喇叭不动版面修订号", hornState.body.revision === beforeHorn.body.revision, {
     before: beforeHorn.body.revision,
     after: hornState.body.revision,

@@ -144,7 +144,7 @@
     renderPane(name);
   }
 
-  /* 大喇叭：发一句 ≤15 字的话，大屏整屏盖住 5 秒。只走一次 POST，不碰看板状态 */
+  /* 大喇叭：发一句 ≤15 字的话，大屏收到后整屏盖住 30 秒。只走一次 POST，不碰看板状态 */
   function openMegaphone() {
     // 更新通知弹窗（z-index 更高）会挡在上面：发喇叭前先把它收掉
     var noticeCover = $("notice-ok");
